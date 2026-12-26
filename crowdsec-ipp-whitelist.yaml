@@ -1,0 +1,11 @@
+# Windows IPP clients perform an expected HTTP 401 BasicAuth challenge-response
+# on POST /printers/* when sending print jobs through Traefik BasicAuth.
+# Without this parser whitelist, CrowdSec http-probing / http-bf scenarios can
+# falsely ban the printing office IP. Replace the example IP and router name below.
+name: custom/cups-ipp-401-whitelist
+description: "Ignore expected Windows IPP HTTP 401 challenge-response from trusted printing site"
+filter: "evt.Meta.service == 'http' && evt.Meta.log_type == 'http_access-log'"
+whitelist:
+  reason: "Windows IPP BasicAuth challenge-response"
+  expression:
+    - "evt.Meta.source_ip == '203.0.113.10' && evt.Meta.http_status == '401' && evt.Meta.http_verb == 'POST' && evt.Meta.http_path startsWith '/printers/' && evt.Meta.traefik_router_name in ['router-cups-wh1-633@file']"

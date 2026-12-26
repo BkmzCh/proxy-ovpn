@@ -1,0 +1,33 @@
+# Environment & Secrets
+.env
+.secrets/
+*.ovpn
+*.ovpn.tmp
+configs.pn/
+
+# Generated runtime scripts & rules
+restore_rules.sh
+rules/*
+!rules/.gitkeep
+
+# OpenVPN PKI & CCD state
+ovpn-conf/*
+!ovpn-conf/.gitkeep
+!ovpn-conf/ccd/
+ovpn-conf/ccd/*
+!ovpn-conf/ccd/.gitkeep
+
+# Traefik state & logs
+traefik-data/acme.json
+traefik-data/dynamic/*
+!traefik-data/dynamic/.gitkeep
+traefik-data/logs/*
+!traefik-data/logs/.gitkeep
+
+# CrowdSec runtime state & hub
+crowdsec/config/*
+!crowdsec/config/.gitkeep
+crowdsec/data/*
+!crowdsec/data/.gitkeep
+
+.DS_Store

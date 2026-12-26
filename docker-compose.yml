@@ -1,0 +1,132 @@
+services:
+  traefik:
+    image: traefik:v3
+    container_name: traefik
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    command:
+      - "--global.checknewversion=false"
+      - "--global.sendanonymoususage=false"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+      - "--entrypoints.web.http.redirections.entryPoint.to=websecure"
+      - "--entrypoints.web.http.redirections.entryPoint.scheme=https"
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--providers.file.directory=/etc/traefik/dynamic"
+      - "--providers.file.watch=true"
+      - "--log.level=INFO"
+      - "--accesslog=true"
+      - "--accesslog.filepath=/var/log/traefik/access.log"
+      - "--api.dashboard=true"
+      - "--serversTransport.insecureSkipVerify=true"
+      - "--certificatesresolvers.le-resolver.acme.tlschallenge=true"
+      - "--certificatesresolvers.le-resolver.acme.email=${EMAIL}"
+      - "--certificatesresolvers.le-resolver.acme.storage=/acme.json"
+      - "--experimental.plugins.crowdsec.modulename=github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin"
+      - "--experimental.plugins.crowdsec.version=v1.3.3"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./traefik-data/acme.json:/acme.json
+      - ./traefik-data/dynamic:/etc/traefik/dynamic
+      - ./traefik-data/logs:/var/log/traefik
+    networks:
+      - web_public
+      - ovpn_net
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.dashboard.rule=Host(`traefik.${DOMAIN}`)"
+      - "traefik.http.routers.dashboard.service=api@internal"
+      - "traefik.http.routers.dashboard.entrypoints=websecure"
+      - "traefik.http.routers.dashboard.tls.certresolver=le-resolver"
+      - "traefik.http.routers.dashboard.middlewares=crowdsec@docker,limit@docker,admin-auth@file"
+      - "traefik.http.middlewares.crowdsec.plugin.crowdsec.enabled=true"
+      - "traefik.http.middlewares.crowdsec.plugin.crowdsec.crowdsecMode=${CROWDSEC_MODE:-stream}"
+      - "traefik.http.middlewares.crowdsec.plugin.crowdsec.crowdsecLapiScheme=${CROWDSEC_LAPI_SCHEME:-http}"
+      - "traefik.http.middlewares.crowdsec.plugin.crowdsec.crowdsecLapiHost=${CROWDSEC_LAPI_HOST:-crowdsec:8080}"
+      - "traefik.http.middlewares.crowdsec.plugin.crowdsec.crowdsecLapiKey=${CROWDSEC_LAPI_KEY}"
+      - "traefik.http.middlewares.crowdsec.plugin.crowdsec.crowdsecLapiTlsInsecureVerify=${CROWDSEC_LAPI_TLS_INSECURE:-false}"
+      - "traefik.http.middlewares.limit.ratelimit.average=10"
+      - "traefik.http.middlewares.limit.ratelimit.burst=20"
+      
+
+#    depends_on:
+#      - crowdsec
+
+  crowdsec:
+    profiles: ["local-crowdsec"]
+    # После проверки версии можно зафиксировать тег: docker exec crowdsec cscli version
+    image: crowdsecurity/crowdsec:latest
+    container_name: crowdsec
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      - COLLECTIONS=crowdsecurity/traefik crowdsecurity/http-cve crowdsecurity/whitelist-good-actors
+    volumes:
+      - ./crowdsec/config:/etc/crowdsec
+      - ./crowdsec/data:/var/lib/crowdsec/data
+      - ./crowdsec-acquis.yaml:/etc/crowdsec/acquis.d/traefik.yaml:ro
+      - ./crowdsec-ipp-whitelist.yaml:/etc/crowdsec/parsers/s02-enrich/zz-cups-ipp-whitelist.yaml:ro
+      - ./traefik-data/logs:/var/log/traefik:ro
+    networks:
+      - ovpn_net
+
+  openvpn:
+    image: ${OVPN_IMAGE:-kylemanna/openvpn:2.4}
+    container_name: openvpn_server
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      - "${OVPN_PORT}:1194/${OVPN_PROTO}"
+    volumes:
+      - ./ovpn-conf:/etc/openvpn
+    cap_add:
+      - NET_ADMIN
+    networks:
+      ovpn_net:
+        ipv4_address: ${DOCKER_BRIDGE_IP}
+    sysctls:
+      - net.ipv4.ip_forward=1
+
+  ovpn-rules-manager:
+    build:
+      context: .
+      dockerfile: Dockerfile.nft
+    image: proxy-ovpn-nft:local
+    container_name: openvpn_rules_restorer
+    restart: always
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    network_mode: "host"
+    volumes:
+      - ./rules:/rules:ro
+      - ./restore_rules.sh:/restore_rules.sh:ro
+    entrypoint: ["/bin/sh", "-c", "sleep 5 && /restore_rules.sh && exec tail -f /dev/null"]
+
+networks:
+  web_public:
+    driver: bridge
+  ovpn_net:
+    name: ${DOCKER_NETWORK_NAME}-${OVPN_PORT}
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: "${DOCKER_NETWORK_NAME}-${OVPN_PORT}"
+    ipam:
+      config:
+        - subnet: ${DOCKER_BRIDGE_NETWORK}
